@@ -2516,17 +2516,38 @@ ${topUsersText || 'لا يوجد أعضاء بخصائص حالياً'}
       if (imageUrl) {
         try {
           await message.delete();
-          
+
           const imageName = `${key}_${interaction.guild.id}.png`;
           const imagePath = path.join(__dirname, '../imager', imageName);
-          
+
           const fetch = await import('node-fetch');
-          const response = await fetch.default(imageUrl);
-          const buffer = await response.arrayBuffer();
-          
-          fs.writeFileSync(imagePath, Buffer.from(buffer));
+          const response = await fetch.default(imageUrl, { redirect: 'follow' });
+
+          if (!response.ok) {
+            throw new Error(`HTTP ${response.status}: ${response.statusText}`);
+          }
+
+          const contentType = response.headers.get('content-type') || '';
+          const allowedTypes = ['image/png', 'image/jpeg', 'image/jpg', 'image/webp', 'image/gif'];
+          const isAllowedImage = allowedTypes.some(type => contentType.includes(type));
+
+          if (!isAllowedImage) {
+            throw new Error(`Unsupported media type: ${contentType || 'unknown'}`);
+          }
+
+          const buffer = Buffer.from(await response.arrayBuffer());
+          const { default: sharp } = await import('sharp');
+          const convertedBuffer = await sharp(buffer)
+            .png({ compressionLevel: 9, quality: 100 })
+            .toBuffer();
+
+          if (!convertedBuffer || convertedBuffer.length < 100) {
+            throw new Error('Image buffer is invalid or too small.');
+          }
+
+          fs.writeFileSync(imagePath, convertedBuffer);
           await dbq.set(`${key}_${interaction.guild.id}`, imagePath);
-          
+
           await interaction.followUp({ 
             content: `✅ تم حفظ ${description} بنجاح!`, 
             ephemeral: true 
@@ -2534,7 +2555,7 @@ ${topUsersText || 'لا يوجد أعضاء بخصائص حالياً'}
         } catch (error) {
           console.error('خطأ في حفظ الصورة:', error);
           await interaction.followUp({ 
-            content: '❌ حدث خطأ أثناء حفظ الصورة. تأكد من صحة الرابط.', 
+            content: '❌ حدث خطأ أثناء حفظ الصورة. تأكد من أن الملف صورة حقيقية (PNG/JPG/WebP/GIF) وصالح.', 
             ephemeral: true 
           });
         }
